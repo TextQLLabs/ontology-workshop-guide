@@ -10,23 +10,29 @@
 --   * numerator = medical_claim.charge_amount (paid_amount/allowed_amount are
 --     sparsely populated — use charge_amount).
 --
--- Dialect: REDSHIFT (dev.tuva). Join key = person_id. LAST_DAY/DATEDIFF are
+-- Dialect: REDSHIFT (dev.tuva). Join key = person_id. DATEDIFF is
 -- Redshift. (BigQuery alt: SAFE_DIVIDE, DATE_DIFF, unqualified table names.)
 
 params {
   -- Member-month basis. "fullmonth" = count member_months rows;
-  -- "prorated" = enrolled days / days in month, from eligibility spans.
+  -- "prorated" = enrolled days / 30.44 (avg days per month), from eligibility spans.
   basis: Set<"prorated" | "fullmonth"> = ["prorated"]
-  -- Optional state filter (patient.state, 2-letter). null = all.
+  -- Optional state filter (eligibility.fips_state_abbreviation, 2-letter). null = all.
   state: String?
 }
 
 let
   state_filter = if state == null then sql"" else sql"AND p.state = ${state}"
 
+  -- dev.tuva has no patient table; take state from eligibility.
+  person_grain = sql"(SELECT person_id, MAX(fips_state_abbreviation) AS state FROM tuva.eligibility GROUP BY person_id)"
+
+  -- Last date in the demo data; used when a span has no end date.
+  analysis_end_date = sql"DATE '2018-12-31'"
+
   member_months_expr = matchSet basis {
     "fullmonth" -> sql"(SELECT COUNT(*) FROM tuva.member_months)"
-    "prorated"  -> sql"(SELECT SUM((DATEDIFF('day', e.enrollment_start_date, LEAST(e.enrollment_end_date, LAST_DAY(e.enrollment_start_date))) + 1) / 30.0) FROM tuva.eligibility e)"
+    "prorated"  -> sql"(SELECT SUM((DATEDIFF('day', e.enrollment_start_date, COALESCE(e.enrollment_end_date, ${analysis_end_date})) + 1) / 30.44) FROM tuva.eligibility e)"
   }
 
 in sql''
@@ -35,7 +41,7 @@ in sql''
     ${member_months_expr}                                       AS member_months,
     SUM(mc.charge_amount)::DECIMAL / NULLIF(${member_months_expr}, 0) AS cost_pmpm
   FROM tuva.medical_claim mc
-  JOIN tuva.patient p ON mc.person_id = p.person_id
+  JOIN ${person_grain} p ON mc.person_id = p.person_id
   WHERE 1=1
     ${state_filter}
 ''

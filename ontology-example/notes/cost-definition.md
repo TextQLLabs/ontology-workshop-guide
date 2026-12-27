@@ -11,7 +11,7 @@ cost_pmpm = SUM(medical_claim.charge_amount) / member_months
 - **Numerator = `charge_amount`.** In `tuva_core_v2`, `paid_amount` / `allowed_amount` are **sparsely populated** — use `charge_amount` for cost analysis (documented gotcha). Revisit if a payer-paid field is populated in the org's connector.
 - **Denominator = member months** from the authoritative enrollment grain:
   - **`member_months`** table = one row per person per enrolled month → the **full-month** count.
-  - **`eligibility`** spans (enrollment_start/end) → **prorated** member-months by days enrolled.
+  - **`eligibility`** spans (enrollment_start/end) → **prorated** member-months: enrolled days / 30.44 (average days per month). Spans with no end date run to the last date in the data.
   - The **full-month vs prorated** split is the planted PMPM conflict (`reference-materials/metric-definitions.md`). Governed default = **prorated** (actuarial); full-month exposed via `basis = "fullmonth"`.
 - Join everything on **`person_id`**.
 
